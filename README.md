@@ -1,6 +1,6 @@
 # 116 年警特三等《刑法與刑事訴訟法》互動式備考資料庫
 
-> 版本：**v2.4.0**｜法規與實務核定基準日：**2026 年（民國 115 年）12 月**  
+> 版本：**v2.5.0**｜法規與實務核定基準日：**2026 年（民國 115 年）12 月**  
 > 適用對象：116 年警察特考三等（犯罪防治人員預防組／行政警察等）《刑法與刑事訴訟法》備考檢索與考前排雷。
 
 ## ✨ 線上版與核心特色
@@ -23,7 +23,7 @@
 
 | 檔案 | 說明 |
 | :--- | :--- |
-| `criminal_law_kb.json` | 唯一資料來源（Single Source of Truth）完整結構化 JSON 資料庫（v2.4.0） |
+| `criminal_law_kb.json` | 唯一資料來源（Single Source of Truth）完整結構化 JSON 資料庫（v2.5.0） |
 | `build_kb.py` | 單一來源建置與驗證腳本（驗證資料完整性、重建 SQLite、安全同步內嵌至 `index.html`） |
 | `index.html` | 單檔互動式網頁資料庫（可線上或離線開啟） |
 | `criminal_law_kb.sqlite` | 正規化 SQLite 資料庫（含 `cards`、`rulings`、`exams`、`flashcards`、`quizzes`、`tables`、`mock_essays`、`meta` 及 FTS5 `trigram` 中文全文索引） |
