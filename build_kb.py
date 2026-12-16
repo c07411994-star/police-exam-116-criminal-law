@@ -35,7 +35,7 @@ def validate_kb(kb: dict[str, Any]) -> list[str]:
     """Validate JSON schema, ID uniqueness, cross-references, bidirectional symmetry, tables, quizzes, and meta.counts."""
     errors: list[str] = []
 
-    required_top = ["meta", "cards", "rulings", "exams", "flashcards", "quizzes", "tables"]
+    required_top = ["meta", "cards", "rulings", "exams", "flashcards", "quizzes", "tables", "mock_essays"]
     for key in required_top:
         if key not in kb:
             errors.append(f"Missing top-level key: {key}")
@@ -49,7 +49,7 @@ def validate_kb(kb: dict[str, Any]) -> list[str]:
             errors.append(f"meta.{mk} is missing or empty")
 
     counts = meta.get("counts", {})
-    for col in ["cards", "rulings", "exams", "flashcards", "quizzes", "tables"]:
+    for col in ["cards", "rulings", "exams", "flashcards", "quizzes", "tables", "mock_essays"]:
         actual = len(kb[col])
         recorded = counts.get(col)
         if recorded != actual:
@@ -82,6 +82,10 @@ def validate_kb(kb: dict[str, Any]) -> list[str]:
         "tables": (
             ["id", "title", "subtitle"],
             ["headers", "rows"],
+        ),
+        "mock_essays": (
+            ["id", "subject", "title", "question", "model_answer"],
+            ["tags", "checklist", "related_cards"],
         ),
     }
 
@@ -157,6 +161,34 @@ def validate_kb(kb: dict[str, Any]) -> list[str]:
             errors.append(f"quizzes[{qid}].options must have at least 2 options")
         if not isinstance(ans, int) or isinstance(ans, bool) or not (0 <= ans < len(opts)):
             errors.append(f"quizzes[{qid}].answer out of range: {ans} (len={len(opts)})")
+
+    for me in kb["mock_essays"]:
+        mid = me["id"]
+        pts = me.get("points")
+        if not isinstance(pts, int) or pts <= 0:
+            errors.append(f"mock_essays[{mid}].points must be a positive int")
+        if len(me["related_cards"]) == 0:
+            errors.append(f"mock_essays[{mid}].related_cards is empty")
+        if len(me["related_cards"]) != len(set(me["related_cards"])):
+            errors.append(f"mock_essays[{mid}].related_cards contains duplicates")
+        for ref in me["related_cards"]:
+            if ref not in card_ids:
+                errors.append(f"mock_essays[{mid}].related_cards dangling ref: {ref}")
+        cl = me.get("checklist", [])
+        if not cl:
+            errors.append(f"mock_essays[{mid}].checklist is empty")
+        else:
+            wsum = 0
+            for cidx, ci in enumerate(cl):
+                if not isinstance(ci, dict) or not isinstance(ci.get("point"), str) or not ci["point"].strip():
+                    errors.append(f"mock_essays[{mid}].checklist[{cidx}] missing valid point")
+                w = ci.get("weight")
+                if not isinstance(w, int) or w <= 0:
+                    errors.append(f"mock_essays[{mid}].checklist[{cidx}] invalid weight: {w}")
+                else:
+                    wsum += w
+            if isinstance(pts, int) and wsum != pts:
+                errors.append(f"mock_essays[{mid}].checklist weight sum={wsum} != points={pts}")
 
     # 4. Bidirectional symmetry: cards.related_exams <-> exams.related_cards
     card_exam_pairs = {(c["id"], eid) for c in kb["cards"] for eid in c["related_exams"]}
@@ -268,6 +300,18 @@ def build_sqlite(kb: dict[str, Any], db_path: Path = SQLITE_PATH) -> None:
                 rows TEXT NOT NULL
             );
 
+            CREATE TABLE mock_essays (
+                id TEXT PRIMARY KEY,
+                subject TEXT NOT NULL,
+                points INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                tags TEXT,
+                question TEXT NOT NULL,
+                checklist TEXT NOT NULL,
+                model_answer TEXT NOT NULL,
+                related_cards TEXT
+            );
+
             CREATE VIRTUAL TABLE cards_fts USING fts5(
                 id UNINDEXED,
                 subject,
@@ -300,6 +344,16 @@ def build_sqlite(kb: dict[str, Any], db_path: Path = SQLITE_PATH) -> None:
                 subtitle,
                 headers,
                 rows_text,
+                tokenize='trigram'
+            );
+
+            CREATE VIRTUAL TABLE mock_essays_fts USING fts5(
+                id UNINDEXED,
+                subject,
+                title,
+                tags,
+                question,
+                model_answer,
                 tokenize='trigram'
             );
             """
@@ -470,6 +524,40 @@ def build_sqlite(kb: dict[str, Any], db_path: Path = SQLITE_PATH) -> None:
                 ),
             )
 
+        # Insert mock_essays & mock_essays_fts
+        for me in kb["mock_essays"]:
+            cur.execute(
+                """
+                INSERT INTO mock_essays (id, subject, points, title, tags, question, checklist, model_answer, related_cards)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    me["id"],
+                    me["subject"],
+                    me["points"],
+                    me["title"],
+                    json.dumps(me["tags"], ensure_ascii=False),
+                    me["question"],
+                    json.dumps(me["checklist"], ensure_ascii=False),
+                    me["model_answer"],
+                    json.dumps(me["related_cards"], ensure_ascii=False),
+                ),
+            )
+            cur.execute(
+                """
+                INSERT INTO mock_essays_fts (id, subject, title, tags, question, model_answer)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    me["id"],
+                    me["subject"],
+                    me["title"],
+                    " ".join(me["tags"]),
+                    me["question"],
+                    me["model_answer"],
+                ),
+            )
+
         conn.commit()
         cur.execute("PRAGMA journal_mode = DELETE;")
         cur.execute("VACUUM;")
@@ -533,6 +621,7 @@ def main() -> int:
             f"[OK] Validation passed! version={kb['meta']['version']}, "
             f"cards={counts['cards']}, rulings={counts['rulings']}, exams={counts['exams']}, "
             f"flashcards={counts['flashcards']}, quizzes={counts['quizzes']}, tables={counts['tables']}, "
+            f"mock_essays={counts['mock_essays']}, "
             f"card<->exam symmetric links={sym_pairs}, 0 broken links."
         )
 
@@ -542,7 +631,7 @@ def main() -> int:
         try:
             tbl_counts = {
                 t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
-                for t in ["cards", "rulings", "exams", "flashcards", "quizzes", "tables", "cards_fts", "exams_fts", "tables_fts"]
+                for t in ["cards", "rulings", "exams", "flashcards", "quizzes", "tables", "mock_essays", "cards_fts", "exams_fts", "tables_fts", "mock_essays_fts"]
             }
             ver = conn.execute("SELECT value FROM meta WHERE key='version'").fetchone()[0]
         finally:
