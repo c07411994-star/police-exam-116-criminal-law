@@ -146,6 +146,27 @@ def validate_kb(kb: dict[str, Any]) -> list[str]:
         for ref in e["related_cards"]:
             if ref not in card_ids:
                 errors.append(f"exams[{eid}].related_cards dangling ref: {ref}")
+        if "checklist" in e or "points" in e or "prompt" in e:
+            pts = e.get("points")
+            if not isinstance(pts, int) or pts <= 0:
+                errors.append(f"exams[{eid}].points must be a positive int")
+            if not isinstance(e.get("prompt"), str) or not e["prompt"].strip():
+                errors.append(f"exams[{eid}].prompt must be a non-empty string")
+            cl = e.get("checklist", [])
+            if not isinstance(cl, list) or not cl:
+                errors.append(f"exams[{eid}].checklist is empty")
+            else:
+                wsum = 0
+                for cidx, ci in enumerate(cl):
+                    if not isinstance(ci, dict) or not isinstance(ci.get("point"), str) or not ci["point"].strip():
+                        errors.append(f"exams[{eid}].checklist[{cidx}] missing valid point")
+                    w = ci.get("weight")
+                    if not isinstance(w, int) or w <= 0:
+                        errors.append(f"exams[{eid}].checklist[{cidx}] invalid weight: {w}")
+                    else:
+                        wsum += w
+                if isinstance(pts, int) and wsum != pts:
+                    errors.append(f"exams[{eid}].checklist weight sum={wsum} != points={pts}")
 
     for fc in kb["flashcards"]:
         if fc["card"] not in card_ids:
@@ -271,7 +292,10 @@ def build_sqlite(kb: dict[str, Any], db_path: Path = SQLITE_PATH) -> None:
                 title TEXT NOT NULL,
                 summary TEXT,
                 analysis TEXT,
-                related_cards TEXT
+                related_cards TEXT,
+                points INTEGER,
+                prompt TEXT,
+                checklist TEXT
             );
 
             CREATE TABLE flashcards (
@@ -436,8 +460,8 @@ def build_sqlite(kb: dict[str, Any], db_path: Path = SQLITE_PATH) -> None:
         for e in kb["exams"]:
             cur.execute(
                 """
-                INSERT INTO exams (id, year, source, subject, title, summary, analysis, related_cards)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO exams (id, year, source, subject, title, summary, analysis, related_cards, points, prompt, checklist)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     e["id"],
@@ -448,6 +472,9 @@ def build_sqlite(kb: dict[str, Any], db_path: Path = SQLITE_PATH) -> None:
                     e["summary"],
                     e["analysis"],
                     json.dumps(e["related_cards"], ensure_ascii=False),
+                    e.get("points"),
+                    e.get("prompt"),
+                    json.dumps(e["checklist"], ensure_ascii=False) if "checklist" in e else None,
                 ),
             )
             cur.execute(
