@@ -130,6 +130,30 @@ def validate_kb(kb: dict[str, Any]) -> list[str]:
         for ref in c["related_exams"]:
             if ref not in exam_ids:
                 errors.append(f"cards[{cid}].related_exams dangling ref: {ref}")
+        if "comparisons" in c:
+            comps = c["comparisons"]
+            if not isinstance(comps, list) or not comps:
+                errors.append(f"cards[{cid}].comparisons must be a non-empty list")
+            else:
+                for idx, cp in enumerate(comps):
+                    if not isinstance(cp, dict):
+                        errors.append(f"cards[{cid}].comparisons[{idx}] must be an object")
+                        continue
+                    ctype = cp.get("type")
+                    if ctype not in ("clash", "practice_only", "doctrine_only"):
+                        errors.append(f"cards[{cid}].comparisons[{idx}].type invalid: {ctype}")
+                    if not isinstance(cp.get("issue"), str) or not cp["issue"].strip():
+                        errors.append(f"cards[{cid}].comparisons[{idx}].issue missing")
+                    pr = cp.get("practice", "")
+                    dc = cp.get("doctrine", "")
+                    if not isinstance(pr, str) or not isinstance(dc, str):
+                        errors.append(f"cards[{cid}].comparisons[{idx}] practice/doctrine must be str")
+                    elif ctype == "clash" and (not pr.strip() or not dc.strip()):
+                        errors.append(f"cards[{cid}].comparisons[{idx}] clash requires both practice & doctrine")
+                    elif ctype == "practice_only" and (not pr.strip() or dc.strip()):
+                        errors.append(f"cards[{cid}].comparisons[{idx}] practice_only mismatch")
+                    elif ctype == "doctrine_only" and (pr.strip() or not dc.strip()):
+                        errors.append(f"cards[{cid}].comparisons[{idx}] doctrine_only mismatch")
 
     for r in kb["rulings"]:
         rid = r["id"]
@@ -270,7 +294,8 @@ def build_sqlite(kb: dict[str, Any], db_path: Path = SQLITE_PATH) -> None:
                 exam_tip TEXT,
                 citations TEXT,
                 related_exams TEXT,
-                related_cards TEXT
+                related_cards TEXT,
+                comparisons TEXT
             );
 
             CREATE TABLE rulings (
@@ -394,8 +419,8 @@ def build_sqlite(kb: dict[str, Any], db_path: Path = SQLITE_PATH) -> None:
                 """
                 INSERT INTO cards (
                     id, subject, chapter, title, articles, tags, priority, source,
-                    summary, practice, doctrine, exam_tip, citations, related_exams, related_cards
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    summary, practice, doctrine, exam_tip, citations, related_exams, related_cards, comparisons
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     c["id"],
@@ -413,6 +438,7 @@ def build_sqlite(kb: dict[str, Any], db_path: Path = SQLITE_PATH) -> None:
                     json.dumps(c["citations"], ensure_ascii=False),
                     json.dumps(c["related_exams"], ensure_ascii=False),
                     json.dumps(c["related_cards"], ensure_ascii=False),
+                    json.dumps(c["comparisons"], ensure_ascii=False) if "comparisons" in c else None,
                 ),
             )
             cur.execute(
