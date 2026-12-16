@@ -921,6 +921,56 @@ table.ref-table tbody tr:nth-child(even) td { background: var(--surface-hover); 
 }
 .quiz-exp-body { white-space: pre-line; }
 
+/* Card Inline Drill ("Strike While Iron Is Hot") */
+.card-drill-box {
+  background: var(--surface-2);
+  border: 1.5px solid var(--primary-border);
+  border-radius: var(--radius-lg);
+  padding: 15px 17px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.card-drill-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.card-drill-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: var(--primary);
+}
+.card-drill-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.card-drill-q {
+  font-size: 0.93rem;
+  font-weight: 700;
+  line-height: 1.66;
+  color: var(--ink);
+}
+.chip-drill {
+  margin-left: auto;
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+  color: var(--primary);
+  font-weight: 700;
+}
+.chip-drill.drill-done {
+  background: var(--jade-soft);
+  border-color: var(--jade);
+  color: var(--jade);
+}
+
 /* Empty State with Cross-Tab & Sub-Filter Recovery */
 .empty-state {
   text-align: center; padding: 36px 20px;
@@ -2252,6 +2302,11 @@ const KB = {"meta": {"title": "116 年警特三等《刑法與刑事訴訟法》
   const quizCache = new Map(KB.quizzes.map(q => [q.id, makeNormEntry(
     [q.id, q.topic, q.question, q.options.join(" "), q.explanation, q.card].join("\n")
   )]));
+  const quizzesByCard = {};
+  KB.quizzes.forEach(q => {
+    if (!quizzesByCard[q.card]) quizzesByCard[q.card] = [];
+    quizzesByCard[q.card].push(q);
+  });
   const mockEssays = Array.isArray(KB.mock_essays) ? KB.mock_essays : [];
   const mockEssayCache = new Map(mockEssays.map(m => [m.id, makeNormEntry(
     [m.id, m.subject, m.title, (m.tags || []).join(" "), m.question, m.model_answer, (m.related_cards || []).join(" ")].join("\n")
@@ -2659,6 +2714,9 @@ const KB = {"meta": {"title": "116 年警特三等《刑法與刑事訴訟法》
             const arts = c.articles || [];
             const shownArts = arts.slice(0, 4);
             const extraArts = arts.length - shownArts.length;
+            const cQuizzes = quizzesByCard[c.id] || [];
+            const passedCnt = cQuizzes.filter(q => progress.quizAns[q.id] === q.answer).length;
+            const allPassed = cQuizzes.length > 0 && passedCnt === cQuizzes.length;
             return `
               <article class="kb-card kb-card-clickable" tabindex="0" role="button" data-open-card="${c.id}" aria-label="${escHtml(c.id)} ${escHtml(c.title)}">
                 <div class="kb-card-top">
@@ -2677,6 +2735,7 @@ const KB = {"meta": {"title": "116 年警特三等《刑法與刑事訴訟法》
                   ${shownArts.map(a => `<span class="chip chip-art">${highlight(a, tokens)}</span>`).join("")}
                   ${extraArts > 0 ? `<span class="chip chip-more" title="尚有 ${extraArts} 條核心法條">+${extraArts}</span>` : ""}
                   ${(c.tags || []).slice(0, 2).map(tg => `<span class="chip ${tg.includes("新法") ? "chip-new" : tg.includes("地雷") || tg.includes("勘誤") ? "chip-warn" : ""}">${highlight(tg.replace(/[【】]/g, ""), tokens)}</span>`).join("")}
+                  ${cQuizzes.length ? `<span class="chip chip-drill ${allPassed ? "drill-done" : ""}" data-card-drill="${c.id}" title="內建 ${cQuizzes.length} 題打鐵趁熱模擬題（已答對 ${passedCnt} 題）">${allPassed ? "✓ " : ""}驗收 ${passedCnt}/${cQuizzes.length}</span>` : ""}
                 </div>
               </article>
             `;
@@ -4641,6 +4700,129 @@ const KB = {"meta": {"title": "116 年警特三等《刑法與刑事訴訟法》
     refreshCardTelemetryInPlace();
   }
 
+  function syncBackgroundCardDrill(cardId) {
+    const badge = document.querySelector(`[data-card-drill="${safeCssEscape(cardId)}"]`);
+    if (badge) {
+      const cQuizzes = quizzesByCard[cardId] || [];
+      const passedCnt = cQuizzes.filter(q => progress.quizAns[q.id] === q.answer).length;
+      const allPassed = cQuizzes.length > 0 && passedCnt === cQuizzes.length;
+      badge.className = `chip chip-drill ${allPassed ? "drill-done" : ""}`;
+      badge.textContent = `${allPassed ? "✓ " : ""}驗收 ${passedCnt}/${cQuizzes.length}`;
+      badge.title = `內建 ${cQuizzes.length} 題打鐵趁熱模擬題（已答對 ${passedCnt} 題）`;
+    }
+    refreshCardTelemetryInPlace();
+  }
+
+  function renderCardInlineDrill(container, cardId, activeIdx, tokens) {
+    const list = quizzesByCard[cardId] || [];
+    if (!container || !list.length) return;
+    const idx = Math.max(0, Math.min(activeIdx, list.length - 1));
+    const q = list[idx];
+    const picked = progress.quizAns[q.id];
+    const answered = picked !== undefined;
+    const optOrder = getQuizOptionOrder(q.id, q.options.length);
+    const passedCnt = list.filter(x => progress.quizAns[x.id] === x.answer).length;
+    const allPassed = passedCnt === list.length;
+
+    container.innerHTML = `
+      <div class="card-drill-head">
+        <div class="card-drill-title">
+          ${SVG.check} 打鐵趁熱・即時驗收模擬題
+          <span class="mastery-dot ${allPassed ? "m-mastered" : "m-review"}" style="font-size:0.74rem;">
+            ${allPassed ? `全過關 ${passedCnt}/${list.length} ✓` : `已答對 ${passedCnt}/${list.length} 題`}
+          </span>
+        </div>
+        <div class="card-drill-tabs">
+          ${list.map((item, i) => {
+            const p = progress.quizAns[item.id];
+            const mark = p === undefined ? "" : (p === item.answer ? " ✓" : " ✗");
+            return `<button type="button" class="pill ${i === idx ? "active" : ""}" data-drill-idx="${i}" aria-pressed="${i === idx}">第 ${i + 1} 題${mark}</button>`;
+          }).join("")}
+          ${!answered ? `<button type="button" class="btn btn-sm" data-drill-shuffle="${q.id}" title="重新打亂本題選項順序">${SVG.shuffle} 洗牌選項</button>` : ""}
+        </div>
+      </div>
+
+      <div class="card-drill-q">
+        <span class="kb-id" translate="no" style="margin-right:6px;">${q.id}</span>${highlight(q.question, tokens)}
+      </div>
+
+      <div>
+        ${optOrder.map((origIdx, dispIdx) => {
+          const opt = q.options[origIdx];
+          let cls = "";
+          if (answered) {
+            if (origIdx === q.answer) cls = "correct";
+            else if (origIdx === picked) cls = "wrong";
+          }
+          const cleanOpt = stripOptPrefix(opt);
+          return `
+            <button type="button" class="quiz-opt ${cls}" data-drill-pick="${origIdx}" ${answered ? "disabled" : ""}>
+              <span class="opt-letter" translate="no">${QUIZ_LETTERS[dispIdx] || dispIdx + 1}</span>
+              <span>${highlight(cleanOpt, tokens)}</span>
+            </button>
+          `;
+        }).join("")}
+      </div>
+
+      ${answered ? `
+        <div class="quiz-exp">
+          <div style="font-weight:800;color:var(--primary);margin-bottom:5px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <span style="display:inline-flex;align-items:center;gap:5px;">${SVG.check} ${picked === q.answer ? "答對！觀念已掌握" : "答錯！趁現在立刻訂正"}（${escHtml(q.topic)}）</span>
+          </div>
+          <div class="quiz-exp-body">${highlight(remapExplanation(q.explanation, optOrder), tokens)}</div>
+          <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" data-drill-retry="${q.id}">${SVG.refresh} 重作此題（洗牌選項）</button>
+            ${list.length > 1 ? `<button type="button" class="btn btn-sm btn-primary" data-drill-next="${(idx + 1) % list.length}">${idx + 1 < list.length ? `下一題驗收（第 ${idx + 2}/${list.length} 題）→` : "回到第 1 題"}</button>` : ""}
+          </div>
+        </div>
+      ` : ""}
+    `;
+
+    container.querySelectorAll("[data-drill-idx]").forEach(b => b.onclick = () => {
+      const nextI = Number(b.dataset.drillIdx);
+      const nextQ = list[nextI];
+      if (nextQ && progress.quizAns[nextQ.id] === undefined) {
+        reshuffleQuizOptionOrder(nextQ.id, nextQ.options.length);
+      }
+      renderCardInlineDrill(container, cardId, nextI, tokens);
+    });
+    const shufBtn = container.querySelector("[data-drill-shuffle]");
+    if (shufBtn) shufBtn.onclick = () => {
+      reshuffleQuizOptionOrder(q.id, q.options.length);
+      renderCardInlineDrill(container, cardId, idx, tokens);
+      showToast("已重新洗牌選項順序");
+    };
+    container.querySelectorAll("[data-drill-pick]").forEach(b => b.onclick = () => {
+      progress.quizAns[q.id] = Number(b.dataset.drillPick);
+      saveProgress();
+      syncBackgroundCardDrill(cardId);
+      state.needsRenderOnModalClose = true;
+      renderCardInlineDrill(container, cardId, idx, tokens);
+      const nextBtn = container.querySelector("[data-drill-next]") || container.querySelector("[data-drill-retry]");
+      if (nextBtn) nextBtn.focus({ preventScroll: true });
+    });
+    const retryBtn = container.querySelector("[data-drill-retry]");
+    if (retryBtn) retryBtn.onclick = () => {
+      delete progress.quizAns[q.id];
+      reshuffleQuizOptionOrder(q.id, q.options.length);
+      saveProgress();
+      syncBackgroundCardDrill(cardId);
+      state.needsRenderOnModalClose = true;
+      renderCardInlineDrill(container, cardId, idx, tokens);
+      const firstOpt = container.querySelector("[data-drill-pick]");
+      if (firstOpt) firstOpt.focus({ preventScroll: true });
+    };
+    const nextBtn = container.querySelector("[data-drill-next]");
+    if (nextBtn) nextBtn.onclick = () => {
+      const nextI = Number(nextBtn.dataset.drillNext);
+      const nextQ = list[nextI];
+      if (nextQ && progress.quizAns[nextQ.id] === undefined) {
+        reshuffleQuizOptionOrder(nextQ.id, nextQ.options.length);
+      }
+      renderCardInlineDrill(container, cardId, nextI, tokens);
+    };
+  }
+
   function updateModalNavBar(type, id) {
     const navBar = document.getElementById("modalNavBar");
     const prevBtn = document.getElementById("modalPrevBtn");
@@ -4755,6 +4937,8 @@ const KB = {"meta": {"title": "116 年警特三等《刑法與刑事訴訟法》
         </div>
       ` : ""}
 
+      ${(quizzesByCard[c.id] || []).length ? `<section class="card-drill-box no-print" id="cardDrillBox" aria-label="打鐵趁熱即時驗收模擬題"></section>` : ""}
+
       ${(c.related_exams || []).length ? `
         <div class="no-print">
           <div class="section-heading">${SVG.file} 關聯歷屆考題與擬答範本</div>
@@ -4810,6 +4994,20 @@ const KB = {"meta": {"title": "116 年警特三等《刑法與刑事訴訟法》
 
     body.querySelectorAll("[data-open-rc]").forEach(b => b.onclick = () => openCardModal(b.dataset.openRc, true, true));
     body.querySelectorAll("[data-open-ex]").forEach(b => b.onclick = () => openExamModal(b.dataset.openEx, true, true));
+
+    const drillBox = document.getElementById("cardDrillBox");
+    const cardQuizzes = quizzesByCard[c.id] || [];
+    if (drillBox && cardQuizzes.length) {
+      // Pick first unanswered or wrong quiz; reshuffle options for unanswered quiz on every open
+      let initIdx = cardQuizzes.findIndex(q => progress.quizAns[q.id] === undefined);
+      if (initIdx === -1) initIdx = cardQuizzes.findIndex(q => progress.quizAns[q.id] !== q.answer);
+      if (initIdx === -1) initIdx = 0;
+      const initQ = cardQuizzes[initIdx];
+      if (progress.quizAns[initQ.id] === undefined) {
+        reshuffleQuizOptionOrder(initQ.id, initQ.options.length);
+      }
+      renderCardInlineDrill(drillBox, c.id, initIdx, tokens);
+    }
 
     const noteEl = document.getElementById("cardNoteInput");
     const statusEl = document.getElementById("noteSaveStatus");
